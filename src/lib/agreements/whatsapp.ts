@@ -10,9 +10,10 @@ import {
 // violation fee is charged. Same template-then-text
 // approach as maintenance and visits.
 //
-// NOT YET SUBMITTED TO META: these bodies are pending review, so they are
-// deliberately not listed in template-definitions.ts yet. Until they are
-// approved every send falls back to free-form text, which only reaches
+// The signing link, reminder and signed-copy templates are listed in
+// template-definitions.ts so the WhatsApp setup page can submit them to
+// Meta. The violation notice is not listed yet. Until a template is
+// approved its sends fall back to free-form text, which only reaches
 // tenants who messaged the business number in the last 24 hours (the email
 // copy still goes out).
 
@@ -171,6 +172,13 @@ export async function sendViolationNotice(
     return { success: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
+
+/** The agreement templates the WhatsApp setup page submits to Meta. */
+export const AGREEMENT_TEMPLATES: MaintenanceTemplate[] = [
+  AGREEMENT_REQUEST_TEMPLATES,
+  AGREEMENT_REMINDER_TEMPLATES,
+  AGREEMENT_SIGNED_TEMPLATES,
+].flatMap((t) => [t.en, t.ar]);
 
 export type AgreementMessageKind = "request" | "reminder" | "signed";
 

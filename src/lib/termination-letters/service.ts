@@ -1,13 +1,9 @@
 import { randomBytes } from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import {
-  sendMaintenanceMessage,
-  type MaintenanceTemplate,
-  type SendResult,
-  type TenantRecipient,
-} from "@/lib/maintenance/whatsapp";
+import { sendMaintenanceMessage, type SendResult, type TenantRecipient } from "@/lib/maintenance/whatsapp";
 import { buildReminderEmailHtml, sendEmail } from "@/lib/email/client";
 import { tenantLang } from "@/lib/agreements/whatsapp";
+import { TEMPLATES, type MessageKind } from "./whatsapp";
 import { renderTerminationLetterPdf, type TerminationLetterPdfData } from "./pdf";
 
 // Server-side logic for the municipality contract-cancellation letter the
@@ -22,7 +18,6 @@ export const MAX_REMINDERS = REMINDER_INTERVAL_HOURS.length;
 
 type Lang = "en" | "ar";
 type LetterStatus = "pending" | "signed" | "cancelled";
-type MessageKind = "request" | "reminder" | "signed";
 
 interface LetterRow {
   id: string;
@@ -103,105 +98,6 @@ export async function loadLetterContext(
 }
 
 // ── Messages ──────────────────────────────────────────────────────────────
-// NOT YET SUBMITTED TO META (like the agreement templates): until these
-// are approved every WhatsApp send falls back to free-form text, which
-// only reaches tenants who messaged the business number in the last 24
-// hours. The email copy still goes out.
-
-// {{1}} tenant name, {{2}} unit, {{3}} property, {{4}} link
-const TEMPLATES: Record<MessageKind, Record<Lang, MaintenanceTemplate>> = {
-  request: {
-    en: {
-      name: "termination_letter_request_en",
-      language: "en",
-      body: [
-        "Dear {{1}},",
-        "",
-        "To close your rent contract for unit {{2}}, {{3}} with the municipality, please sign the cancellation letter here. It takes about a minute:",
-        "{{4}}",
-        "",
-        "Thank you,",
-        "MPIRE Property Management",
-      ].join("\n"),
-      example: ["Ahmed Al Balushi", "12", "Bousher Ameen Mosque", "https://example.com/en/termination-letter/abc123"],
-    },
-    ar: {
-      name: "termination_letter_request_ar",
-      language: "ar",
-      body: [
-        "عزيزنا {{1}}،",
-        "",
-        "لإلغاء عقد إيجار الوحدة {{2}}، {{3}} لدى البلدية، يرجى التوقيع على خطاب الإلغاء من هنا، ولن يستغرق ذلك أكثر من دقيقة:",
-        "{{4}}",
-        "",
-        "شكراً لكم،",
-        "MPIRE لإدارة العقارات",
-      ].join("\n"),
-      example: ["أحمد البلوشي", "12", "بوشر مسجد الأمين", "https://example.com/ar/termination-letter/abc123"],
-    },
-  },
-  reminder: {
-    en: {
-      name: "termination_letter_reminder_en",
-      language: "en",
-      body: [
-        "Dear {{1}},",
-        "",
-        "A reminder that the letter cancelling your rent contract for unit {{2}}, {{3}} with the municipality is still waiting for your signature. Please sign it here:",
-        "{{4}}",
-        "",
-        "Thank you,",
-        "MPIRE Property Management",
-      ].join("\n"),
-      example: ["Ahmed Al Balushi", "12", "Bousher Ameen Mosque", "https://example.com/en/termination-letter/abc123"],
-    },
-    ar: {
-      name: "termination_letter_reminder_ar",
-      language: "ar",
-      body: [
-        "عزيزنا {{1}}،",
-        "",
-        "نذكّركم بأن خطاب إلغاء عقد إيجار الوحدة {{2}}، {{3}} لدى البلدية لا يزال بانتظار توقيعكم. يرجى التوقيع من هنا:",
-        "{{4}}",
-        "",
-        "شكراً لكم،",
-        "MPIRE لإدارة العقارات",
-      ].join("\n"),
-      example: ["أحمد البلوشي", "12", "بوشر مسجد الأمين", "https://example.com/ar/termination-letter/abc123"],
-    },
-  },
-  signed: {
-    en: {
-      name: "termination_letter_signed_en",
-      language: "en",
-      body: [
-        "Dear {{1}},",
-        "",
-        "Thank you for signing the letter cancelling your rent contract for unit {{2}}, {{3}}. You can download your copy here:",
-        "{{4}}",
-        "",
-        "Thank you,",
-        "MPIRE Property Management",
-      ].join("\n"),
-      example: ["Ahmed Al Balushi", "12", "Bousher Ameen Mosque", "https://example.com/en/termination-letter/abc123"],
-    },
-    ar: {
-      name: "termination_letter_signed_ar",
-      language: "ar",
-      body: [
-        "عزيزنا {{1}}،",
-        "",
-        "شكراً لتوقيعكم على خطاب إلغاء عقد إيجار الوحدة {{2}}، {{3}}. يمكنكم تحميل نسختكم من هنا:",
-        "{{4}}",
-        "",
-        "شكراً لكم،",
-        "MPIRE لإدارة العقارات",
-      ].join("\n"),
-      example: ["أحمد البلوشي", "12", "بوشر مسجد الأمين", "https://example.com/ar/termination-letter/abc123"],
-    },
-  },
-};
-
 const EMAIL_COPY: Record<MessageKind, Record<Lang, { subject: string; body: string; button: string }>> = {
   request: {
     en: {
