@@ -3,13 +3,14 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils/cn";
 import { createClient } from "@/lib/supabase/server";
 import { CURRENCY, formatAmount } from "@/lib/currency";
-import { getDocumentUrls } from "@/lib/utils/document-url";
+import { getDocumentUrl, getDocumentUrls } from "@/lib/utils/document-url";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { SharePortalButton } from "@/components/tenants/share-portal-button";
 import { EditPaymentMethod } from "@/components/payments/edit-payment-method";
 import { EMandatePanel, type LeaseOption } from "@/components/tenants/e-mandate-panel";
 import { listMandatesForTenant } from "@/lib/e-mandates/service";
+import { TerminationLetterActions } from "@/components/termination-letters/letter-actions";
 import {
   FileText,
   CreditCard,
@@ -30,6 +31,7 @@ import {
   RefreshCw,
   ScrollText,
   FileDown,
+  FileSignature,
   Landmark,
   ArrowRightLeft,
 } from "lucide-react";
@@ -65,6 +67,13 @@ const DEPOSIT_STATUS_VARIANTS: Record<string, BadgeVariant> = {
   deducted: "destructive",
 };
 
+const TERMINATION_LETTER_VARIANTS: Record<string, BadgeVariant> = {
+  none: "secondary",
+  pending: "warning",
+  signed: "success",
+  failed: "destructive",
+};
+
 const MAINTENANCE_STATUS_VARIANTS: Record<string, BadgeVariant> = {
   open: "warning",
   in_progress: "default",
@@ -93,6 +102,7 @@ export default async function TenantDetailPage({
   const tm = await getTranslations("maintenance");
   const tl = await getTranslations("leases");
   const te = await getTranslations("eMandates");
+  const ttl = await getTranslations("terminationLetter.staff");
   const supabase = await createClient();
 
   const { data: tenant } = await supabase
@@ -119,7 +129,7 @@ export default async function TenantDetailPage({
   }
 
   // Fetch leases, payments, maintenance, documents, cheques in parallel
-  const [leasesRes, paymentsRes, maintenanceRes, documentsRes, chequesRes, pendingInvoicesRes] =
+  const [leasesRes, paymentsRes, maintenanceRes, documentsRes, chequesRes, pendingInvoicesRes, terminationLettersRes] =
     await Promise.all([
       supabase
         .from("leases")
@@ -155,6 +165,12 @@ export default async function TenantDetailPage({
         .eq("tenant_id", id)
         .in("status", ["pending", "overdue", "partial"])
         .order("due_date", { ascending: true }),
+      // Municipality contract-cancellation letters sent on move-out.
+      supabase
+        .from("termination_letters")
+        .select("lease_id, token, status, sent_at, last_sent_at, reminder_count, last_send_error, signed_at, signer_name, file_url")
+        .eq("tenant_id", id)
+        .neq("status", "cancelled"),
     ]);
 
   const leases = leasesRes.data;
@@ -211,6 +227,27 @@ export default async function TenantDetailPage({
   const thirtyDaysFromNow = new Date(
     now.getTime() + 30 * 24 * 60 * 60 * 1000
   );
+
+  // Contract-cancellation letter per lease, with a download link once signed.
+  type TerminationLetter = {
+    lease_id: string;
+    token: string;
+    status: "pending" | "signed";
+    sent_at: string | null;
+    last_sent_at: string | null;
+    reminder_count: number;
+    last_send_error: string | null;
+    signed_at: string | null;
+    signer_name: string | null;
+    file_url: string | null;
+  };
+  const terminationLetters = new Map<string, TerminationLetter & { url: string | null }>();
+  for (const letter of (terminationLettersRes.data ?? []) as TerminationLetter[]) {
+    terminationLetters.set(letter.lease_id, {
+      ...letter,
+      url: letter.file_url ? await getDocumentUrl(supabase, letter.file_url) : null,
+    });
+  }
 
   // Find move-out lease for archived tenants
   const moveOutLease =
@@ -586,6 +623,68 @@ export default async function TenantDetailPage({
                       />
                     </div>
                   )}
+                  {/* Municipality contract-cancellation letter (ended leases) */}
+                  {!lease.is_active &&
+                    Boolean(lease.vacate_date) &&
+                    (() => {
+                      const letter = terminationLetters.get(lease.id as string);
+                      const state: "none" | "pending" | "signed" | "failed" = !letter
+                        ? "none"
+                        : letter.status === "signed"
+                          ? "signed"
+                          : letter.last_send_error && !letter.sent_at
+                            ? "failed"
+                            : "pending";
+                      return (
+                        <div className="mt-4 flex flex-wrap items-start justify-between gap-3 border-t border-border pt-4">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <FileSignature aria-hidden="true" className="h-4 w-4 text-text-tertiary" />
+                              <span className="text-sm font-semibold text-text-primary">{ttl("title")}</span>
+                              <Badge variant={TERMINATION_LETTER_VARIANTS[state]}>{ttl(`states.${state}`)}</Badge>
+                            </div>
+                            <p className="mt-1 text-xs text-text-secondary">
+                              {state === "signed" && letter?.signed_at
+                                ? ttl("signedOn", {
+                                    name: letter.signer_name ?? "",
+                                    date: new Date(letter.signed_at).toLocaleDateString(),
+                                  })
+                                : state === "pending" && letter?.last_sent_at
+                                  ? ttl("sentOn", {
+                                      date: new Date(letter.last_sent_at).toLocaleDateString(),
+                                      reminders: letter.reminder_count,
+                                    })
+                                  : state === "failed"
+                                    ? ttl("failed", { error: letter?.last_send_error ?? "" })
+                                    : ttl("notSent")}
+                            </p>
+                          </div>
+                          {state === "signed" ? (
+                            letter?.url && (
+                              <a
+                                href={letter.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={buttonVariants({ variant: "secondary", size: "sm" })}
+                              >
+                                <FileDown aria-hidden="true" className="h-3.5 w-3.5" />
+                                {ttl("download")}
+                              </a>
+                            )
+                          ) : (
+                            <TerminationLetterActions
+                              leaseId={lease.id as string}
+                              status={letter?.sent_at ? "pending" : "none"}
+                              signingUrl={
+                                letter
+                                  ? `/${tenant.language_preference === "ar" ? "ar" : "en"}/termination-letter/${letter.token}`
+                                  : null
+                              }
+                            />
+                          )}
+                        </div>
+                      );
+                    })()}
                 </div>
               );
             })}

@@ -412,6 +412,33 @@ function MoveOutForm({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [createdInvoiceId, setCreatedInvoiceId] = useState<string | null>(null);
   const [createdInvoiceNumber, setCreatedInvoiceNumber] = useState<string | null>(null);
+  // Letter to the municipality cancelling the registered rent contract,
+  // sent to the tenant for signature once the move-out is saved.
+  const [sendLetter, setSendLetter] = useState(false);
+  // undefined while loading; null when no contract is on file for this
+  // tenant + unit (the number is then left blank on the letter).
+  const [contractNumber, setContractNumber] = useState<string | null | undefined>(undefined);
+  const [letterResult, setLetterResult] = useState<
+    { sent: boolean; ownerSignatureMissing: boolean; error?: string } | null
+  >(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    createClient()
+      .from("municipality_contracts")
+      .select("contract_number")
+      .eq("tenant_id", tenantId)
+      .eq("unit_id", leaseCtx.unitId)
+      .order("end_date", { ascending: false })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!cancelled) setContractNumber((data?.contract_number as string | undefined) ?? null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId, leaseCtx.unitId]);
 
   // Outstanding rent / violation invoices of the lease being closed.
   useEffect(() => {
@@ -791,16 +818,39 @@ function MoveOutForm({
         .eq("id", invId);
     }
 
+    // The move-out is saved; a letter that can't be sent doesn't undo it
+    // (it shows as "Not delivered" on the tenant page, with a Send button).
+    let letter: typeof letterResult = null;
+    if (sendLetter) {
+      try {
+        const res = await fetch("/api/termination-letters", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lease_id: leaseCtx.leaseId }),
+        });
+        const body = await res.json().catch(() => ({}));
+        letter = {
+          sent: res.ok && Boolean(body.sent),
+          ownerSignatureMissing: Boolean(body.owner_signature_missing),
+          error: res.ok ? body.whatsapp?.error || body.email?.error : body.error,
+        };
+      } catch {
+        letter = { sent: false, ownerSignatureMissing: false };
+      }
+    }
+
+    setLetterResult(letter);
     setCreatedInvoiceId(invoiceId);
     setCreatedInvoiceNumber(invoiceNumber);
     setLoading(false);
 
-    if (!invoiceId) {
+    if (!invoiceId && !letter) {
       router.push(`/${locale}/tenants`);
       router.refresh();
     }
     // When an invoice exists, leave the user on the success screen so they
-    // can download the PDF before navigating away.
+    // can download the PDF before navigating away. Same when a letter was
+    // requested, so they see whether it reached the tenant.
   };
 
   const totalOutstanding = invoices.reduce((sum, inv) => sum + outstanding(inv), 0);
@@ -826,7 +876,7 @@ function MoveOutForm({
 
   // Successful submission with an invoice → show a small confirmation card
   // with a Download PDF link before redirecting.
-  if (createdInvoiceId) {
+  if (createdInvoiceId || letterResult) {
     return (
       <div className="bg-surface border border-border rounded-lg p-6 space-y-4">
         <div className="flex items-center gap-2 text-success">
@@ -835,12 +885,26 @@ function MoveOutForm({
             {t("moveOutFees.success.title")}
           </h2>
         </div>
-        <p className="text-sm text-text-secondary">
-          {t("moveOutFees.success.description", {
-            invoiceNumber: createdInvoiceNumber || "",
-          })}
-        </p>
+        {createdInvoiceId && (
+          <p className="text-sm text-text-secondary">
+            {t("moveOutFees.success.description", {
+              invoiceNumber: createdInvoiceNumber || "",
+            })}
+          </p>
+        )}
+        {letterResult &&
+          (letterResult.sent ? (
+            <Alert variant="success">{t("terminationLetter.sent")}</Alert>
+          ) : (
+            <Alert variant="warning">
+              {t("terminationLetter.notSent", { error: letterResult.error || "" })}
+            </Alert>
+          ))}
+        {letterResult?.ownerSignatureMissing && (
+          <Alert variant="info">{t("terminationLetter.ownerSignatureMissing")}</Alert>
+        )}
         <div className="flex flex-wrap items-center gap-3 pt-2">
+          {createdInvoiceId && (
           <a
             href={`/api/invoices/${createdInvoiceId}/pdf`}
             target="_blank"
@@ -850,6 +914,7 @@ function MoveOutForm({
             <Download aria-hidden="true" className="h-4 w-4" />
             {t("moveOutFees.success.downloadPdf")}
           </a>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -1330,6 +1395,32 @@ function MoveOutForm({
                 {t("keysReturned")}
               </span>
             </label>
+          </div>
+
+          <div>
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={sendLetter}
+                onChange={(e) => setSendLetter(e.target.checked)}
+                aria-describedby="termination-letter-hint"
+                className="mt-0.5 h-4 w-4 rounded border-border bg-surface-elevated text-accent focus:ring-accent"
+              />
+              <span className="text-sm text-text-primary">
+                {t("terminationLetter.checkbox")}
+              </span>
+            </label>
+            <p id="termination-letter-hint" className="text-xs text-text-secondary mt-1 ms-7">
+              {t("terminationLetter.hint")}{" "}
+              {contractNumber === undefined
+                ? null
+                : contractNumber
+                  ? t.rich("terminationLetter.contractOnFile", {
+                      number: contractNumber,
+                      n: (chunks) => <span className="tabular-nums ltr-nums">{chunks}</span>,
+                    })
+                  : t("terminationLetter.noContract")}
+            </p>
           </div>
 
           <div>

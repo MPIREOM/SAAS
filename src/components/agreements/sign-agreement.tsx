@@ -246,7 +246,7 @@ export function SignAgreement({ token, locale }: { token: string; locale: string
   );
 }
 
-function Shell({
+export function Shell({
   title,
   subtitle,
   action,

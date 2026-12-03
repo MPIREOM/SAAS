@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { Owner } from "@/components/owners/types";
+import { OwnerSignatureField } from "@/components/owners/owner-signature-field";
 
 export function EditOwnerDialog({
   open,
@@ -68,6 +69,7 @@ function EditOwnerForm({
   const [openingDate, setOpeningDate] = useState(owner.opening_balance_date);
   const [notes, setNotes] = useState(owner.notes || "");
   const [isActive, setIsActive] = useState(owner.is_active);
+  const [signature, setSignature] = useState<string | null>(owner.signature_image ?? null);
   const [saving, setSaving] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -88,9 +90,10 @@ function EditOwnerForm({
       notes: notes.trim() || null,
       is_active: isActive,
     };
+    const signatureChanged = signature !== (owner.signature_image ?? null);
     const { error } = await supabase
       .from("owners")
-      .update(payload)
+      .update(signatureChanged ? { ...payload, signature_image: signature } : payload)
       .eq("id", owner.id);
     setSaving(false);
     if (error) {
@@ -101,7 +104,8 @@ function EditOwnerForm({
       action: "update",
       entity_type: "owner",
       entity_id: owner.id,
-      metadata: payload,
+      // The image itself stays out of the audit log.
+      metadata: signatureChanged ? { ...payload, signature_image: signature ? "updated" : "removed" } : payload,
     });
     toast({ title: t("editOwnerDialog.updated"), variant: "success" });
     onClose();
@@ -196,6 +200,8 @@ function EditOwnerForm({
               />
             </div>
           </fieldset>
+
+          <OwnerSignatureField value={signature} onChange={setSignature} />
 
           <Textarea
             label={tCommon("notes")}

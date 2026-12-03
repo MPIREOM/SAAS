@@ -143,6 +143,7 @@ export default async function DocumentsPage({
     custom: "custom",
     tenant_agreement: "tenantAgreement",
     municipality_contract: "municipalityContract",
+    termination_letter: "terminationLetter",
   };
 
   const entityTypeLabel = (entityType: string) =>
