@@ -14,6 +14,8 @@ export type Owner = {
   opening_balance_date: string;
   notes: string | null;
   is_active: boolean;
+  /** PNG data URL placed on municipality contract-cancellation letters. */
+  signature_image?: string | null;
 };
 
 export type PropertyRow = {

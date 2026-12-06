@@ -1,0 +1,62 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
+import { ExternalLink, Send } from "lucide-react";
+import { useToast } from "@/components/ui/toast";
+import { Button, buttonVariants } from "@/components/ui/button";
+
+// Staff buttons for the municipality contract-cancellation letter on the
+// tenant page: send / resend the signing link, and open the signing page
+// here so the tenant can sign in person.
+
+export function TerminationLetterActions({
+  leaseId,
+  signingUrl,
+  status,
+}: {
+  leaseId: string;
+  signingUrl: string | null;
+  status: "none" | "pending";
+}) {
+  const t = useTranslations("terminationLetter.staff");
+  const { toast } = useToast();
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+
+  async function send() {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/termination-letters", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lease_id: leaseId, resend: status === "pending" }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) toast({ title: body.error || t("sendFailed"), variant: "destructive" });
+      else if (body.sent) toast({ title: t("sent"), variant: "success" });
+      else if (body.status === "signed") toast({ title: t("alreadySigned"), variant: "success" });
+      else toast({ title: t("notDelivered", { error: body.whatsapp?.error || body.email?.error || "" }), variant: "destructive" });
+      router.refresh();
+    } catch {
+      toast({ title: t("sendFailed"), variant: "destructive" });
+    }
+    setBusy(false);
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button type="button" size="sm" variant="secondary" onClick={send} loading={busy}>
+        <Send aria-hidden="true" className="h-3.5 w-3.5 rtl:rotate-180" />
+        {status === "none" ? t("send") : t("resend")}
+      </Button>
+      {signingUrl && (
+        <a href={signingUrl} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "secondary", size: "sm" })}>
+          <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+          {t("signInPerson")}
+        </a>
+      )}
+    </div>
+  );
+}

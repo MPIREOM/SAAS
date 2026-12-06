@@ -3,6 +3,8 @@ import type { TemplateComponent, TemplateCreateInput } from "./admin";
 import { MAINTENANCE_TEMPLATES } from "@/lib/maintenance/whatsapp";
 import { VISIT_TEMPLATES } from "@/lib/visits/whatsapp";
 import { GATE_KEY_LOW_STOCK_TEMPLATE } from "@/lib/gate-keys/template";
+import { AGREEMENT_TEMPLATES } from "@/lib/agreements/whatsapp";
+import { TERMINATION_LETTER_TEMPLATES } from "@/lib/termination-letters/whatsapp";
 
 // Every Meta message template SAAS sends, in the exact shape the sending code
 // expects. Templates belong to a WhatsApp Business Account and do not move
@@ -27,6 +29,10 @@ import { GATE_KEY_LOW_STOCK_TEMPLATE } from "@/lib/gate-keys/template";
 //     day-before reminder for building-wide visits (en + ar)
 //   gate_keys_low_stock (lib/gate-keys/stock.ts): admin alert when a
 //     building's spare gate keys reach the reorder level
+//   tenant_agreement_* (lib/agreements/whatsapp.ts): signing link, reminder
+//     and signed copy of the building-rules agreement (en + ar)
+//   termination_letter_* (lib/termination-letters/whatsapp.ts): the same
+//     three for the municipality contract-cancellation letter (en + ar)
 
 export interface TemplateDefinition extends TemplateCreateInput {
   /** Where the body came from, for the setup page. */
@@ -158,7 +164,13 @@ export function builtInTemplateDefinitions(): TemplateDefinition[] {
     // Maintenance workflow (src/lib/maintenance/whatsapp.ts) and visit
     // bookings (src/lib/visits/whatsapp.ts) own their bodies so the sender
     // and the template can't disagree on parameter order.
-    ...[...MAINTENANCE_TEMPLATES, ...VISIT_TEMPLATES, GATE_KEY_LOW_STOCK_TEMPLATE].map(
+    ...[
+      ...MAINTENANCE_TEMPLATES,
+      ...VISIT_TEMPLATES,
+      GATE_KEY_LOW_STOCK_TEMPLATE,
+      ...AGREEMENT_TEMPLATES,
+      ...TERMINATION_LETTER_TEMPLATES,
+    ].map(
       (t): TemplateDefinition => ({
         source: "built-in",
         name: t.name,

@@ -552,6 +552,15 @@
         "rentPositive": "Monthly rent must be greater than 0.",
         "depositNegative": "Security deposit cannot be negative."
       }
+    },
+    "terminationLetter": {
+      "checkbox": "Send the municipality contract cancellation letter to the tenant for signature",
+      "hint": "The tenant gets a signing link by WhatsApp and email once the move-out is confirmed.",
+      "contractOnFile": "Contract number on file: <n>{number}</n>.",
+      "noContract": "No municipality contract is on file for this tenant, so the contract number is left blank for you to fill in by hand.",
+      "sent": "The municipality cancellation letter was sent to the tenant for signature. Its status is on the tenant's page.",
+      "notSent": "The municipality cancellation letter could not be sent to the tenant ({error}). You can send it again from the tenant's page.",
+      "ownerSignatureMissing": "No signature is saved for this property's owner, so the Owner line on the letter will be blank. Add one under Owners, Edit owner."
     }
   },
   "leases": {
@@ -864,7 +873,8 @@
       "insurance": "Insurance",
       "custom": "Custom",
       "tenantAgreement": "Building Rules Agreement",
-      "municipalityContract": "Municipality Contract"
+      "municipalityContract": "Municipality Contract",
+      "terminationLetter": "Municipality Cancellation Letter"
     },
     "noDocuments": "No documents found",
     "entityType": "Entity Type",
@@ -1713,6 +1723,20 @@
       "openingBalanceHelper": "Positive = company owes owner. Negative = owner owes company.",
       "asOfDate": "As of date",
       "notesPlaceholder": "Anything worth remembering about this owner"
+    },
+    "signature": {
+      "title": "Owner's signature",
+      "description": "Placed on the municipality contract cancellation letters of this owner's properties. Without one, the Owner line is left blank to sign by hand.",
+      "none": "No signature saved",
+      "upload": "Upload image",
+      "draw": "Draw",
+      "remove": "Remove",
+      "useDrawn": "Use this signature",
+      "clear": "Clear",
+      "cancelDraw": "Cancel",
+      "drawArea": "Signature area. Draw the owner's signature with your finger or mouse.",
+      "previewAlt": "Owner's saved signature",
+      "uploadFailed": "That image could not be read. Try a PNG or JPG file."
     }
   },
   "assistant": {
@@ -2105,6 +2129,53 @@
       "confirm": "Send to tenants",
       "result": "Sent: {sent} · Already sent or signed: {already} · Failed: {failed}",
       "failed": "Could not send the agreements"
+    }
+  },
+  "terminationLetter": {
+    "title": "Rent contract cancellation letter",
+    "intro": "This letter asks the municipality to cancel the rent contract for the unit you have vacated. Please read it and sign below.",
+    "invalidLink": "This link is invalid or has expired. Please contact MPIRE Property Management.",
+    "switchLanguage": "العربية",
+    "ownerSigns": "Signed by the owner on the letter",
+    "bilingualNote": "Your signed copy is a one-page PDF with the letter in English and Arabic.",
+    "signedTitle": "Letter signed",
+    "signedBy": "Signed by {name} on {date}. Thank you.",
+    "downloadCopy": "Download signed copy (PDF)",
+    "signHeading": "Sign the letter",
+    "fullName": "Full name",
+    "signature": "Tenant's signature",
+    "clear": "Clear",
+    "signatureArea": "Signature area. Draw your signature with your finger or mouse.",
+    "signHint": "Draw your signature in the white box with your finger or mouse.",
+    "accept": "I have read the letter above and agree to cancel the rent contract.",
+    "submit": "Sign letter",
+    "errors": {
+      "alreadySigned": "This letter has already been signed.",
+      "signatureRequired": "Please draw your signature.",
+      "nameRequired": "Please enter your full name.",
+      "acceptRequired": "Please tick the box to confirm you agree.",
+      "generic": "Something went wrong. Please try again."
+    },
+    "staff": {
+      "title": "Municipality cancellation letter",
+      "states": {
+        "none": "Not sent",
+        "pending": "Waiting for signature",
+        "signed": "Signed",
+        "failed": "Not delivered"
+      },
+      "signedOn": "Signed by {name} on {date}. The PDF is also in the unit's documents.",
+      "sentOn": "Sent {date} · {reminders, plural, =0 {no reminders yet} one {# reminder sent} other {# reminders sent}}",
+      "failed": "Could not be delivered: {error}",
+      "notSent": "Not sent to this tenant for signature yet.",
+      "send": "Send for signature",
+      "resend": "Resend link",
+      "signInPerson": "Sign in person",
+      "download": "Download signed letter",
+      "sent": "Signing link sent to the tenant",
+      "alreadySigned": "The tenant has already signed",
+      "notDelivered": "Not delivered: {error}",
+      "sendFailed": "Could not send the letter"
     }
   },
   "municipalityContract": {

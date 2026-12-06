@@ -52,7 +52,7 @@ if (FONT_LOADED) {
 }
 // No mid-word hyphenation ("per-mitted"); it also breaks Arabic words.
 Font.registerHyphenationCallback((word) => [word]);
-const ACTIVE_FONT = FONT_LOADED ? FONT_FAMILY : FONT_FALLBACK;
+export const ACTIVE_FONT = FONT_LOADED ? FONT_FAMILY : FONT_FALLBACK;
 
 const LETTERHEAD = imageDataUrl("page.jpg");
 
@@ -215,7 +215,7 @@ function Clauses({ copy, rtl }: { copy: AgreementCopy; rtl: boolean }) {
  * stop or colon ending a paragraph lands at the start of its last line, so
  * both are dropped. The web page keeps the original text.
  */
-function pdfArabic(text: string): string {
+export function pdfArabic(text: string): string {
   return text.replace(/[\u064B-\u0652\u0670]/g, "").replace(/[.:]\s*$/, "");
 }
 
