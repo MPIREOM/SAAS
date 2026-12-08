@@ -53,6 +53,47 @@ export default async function TenantsPage({
       ? resolvedSearchParams.page
       : "1";
 
+  // Unit number and property name live on the lease side, which PostgREST
+  // cannot OR with tenant columns, so resolve them to tenant IDs first. Every
+  // lease counts (past or present), limited to properties the user may see.
+  let searchFilter = "";
+  if (search) {
+    // Characters that would break the PostgREST or() filter syntax
+    const term = search.replace(/[,()"\\]/g, " ").trim();
+    if (term) {
+      let unitMatch = supabase
+        .from("leases")
+        .select("tenant_id, units!inner(unit_number, property_id)")
+        .ilike("units.unit_number", `%${term}%`);
+      let propertyMatch = supabase
+        .from("leases")
+        .select("tenant_id, units!inner(property_id, properties!inner(name))")
+        .ilike("units.properties.name", `%${term}%`);
+      if (propertyIds !== null) {
+        const scope = propertyIds.length > 0 ? propertyIds : ["__no_access__"];
+        unitMatch = unitMatch.in("units.property_id", scope);
+        propertyMatch = propertyMatch.in("units.property_id", scope);
+      }
+      const [{ data: byUnit }, { data: byProperty }] = await Promise.all([
+        unitMatch,
+        propertyMatch,
+      ]);
+      const leaseMatchedTenantIds = [
+        ...new Set(
+          [...(byUnit ?? []), ...(byProperty ?? [])].map((l) => l.tenant_id)
+        ),
+      ];
+      searchFilter = [
+        `full_name.ilike.%${term}%`,
+        `phone.ilike.%${term}%`,
+        `national_id.ilike.%${term}%`,
+        ...(leaseMatchedTenantIds.length > 0
+          ? [`id.in.(${leaseMatchedTenantIds.join(",")})`]
+          : []),
+      ].join(",");
+    }
+  }
+
   let query = supabase
     .from("tenants")
     .select(`
@@ -74,11 +115,9 @@ export default async function TenantsPage({
     query = query.eq("status", status);
   }
 
-  // Search by name, phone, or national_id
-  if (search) {
-    query = query.or(
-      `full_name.ilike.%${search}%,phone.ilike.%${search}%,national_id.ilike.%${search}%`
-    );
+  // Search by name, phone, national_id, unit number or property name
+  if (searchFilter) {
+    query = query.or(searchFilter);
   }
 
   if (accessibleTenantIds !== null) {
@@ -97,10 +136,8 @@ export default async function TenantsPage({
   if (status !== "all") {
     countQuery = countQuery.eq("status", status);
   }
-  if (search) {
-    countQuery = countQuery.or(
-      `full_name.ilike.%${search}%,phone.ilike.%${search}%,national_id.ilike.%${search}%`
-    );
+  if (searchFilter) {
+    countQuery = countQuery.or(searchFilter);
   }
   if (accessibleTenantIds !== null) {
     countQuery = countQuery.in("id", accessibleTenantIds.length > 0 ? accessibleTenantIds : ["__no_access__"]);
