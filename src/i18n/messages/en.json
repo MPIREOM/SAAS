@@ -472,7 +472,7 @@
     "resolutionSummary": "Resolution Summary",
     "confirmMoveOut": "Confirm Move-out",
     "all": "All",
-    "searchPlaceholder": "Search by name, phone, or ID...",
+    "searchPlaceholder": "Search by name, phone, ID, unit, or property...",
     "moveOutSummary": "Move-out Summary",
     "moveOutDate": "Move-out Date",
     "moveOutReason": "Reason",
