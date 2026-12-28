@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient as createSupabaseAdmin } from "@supabase/supabase-js";
 import {
+  muscatMonthWindow,
   getOwnerBalance,
   getDefaultOwnerBalance,
   getEarlyTerminationCommissionForLease,
@@ -622,7 +623,7 @@ export const tools: Anthropic.Tool[] = [
   {
     name: "get_owner_balance",
     description:
-      "Get the running balance for a property owner. Positive = company owes the owner (we are holding their money). Negative = owner owes the company (expenses + commissions exceeded rent received). Returns the balance plus a full breakdown (rent collected, commission earned, business manager fee, expenses, settlements). If owner_id is omitted and there is exactly one active owner, that owner's balance is returned.",
+      "Get the running balance for a property owner, and the company's commission. Positive = company owes the owner (we are holding their money). Negative = owner owes the company (expenses + commissions exceeded rent received). Returns the balance plus a full breakdown (rent collected, commission earned, business manager fee, expenses, settlements). breakdown.commissionEarned is the COMPANY's (the user's) commission, charged to the owner on every rent/violation invoice RAISED — paid or not — for percentage-commission units; it is NOT based on payments received. Without `month` the breakdown is cumulative since the owner's opening-balance date. Pass `month` for one month's figures ('my commission for December'), and `as_of` for the balance on a past or future date ('balance on 1 Jan'). If owner_id is omitted and there is exactly one active owner, that owner's balance is returned.",
     input_schema: {
       type: "object" as const,
       properties: {
@@ -630,6 +631,16 @@ export const tools: Anthropic.Tool[] = [
           type: "string",
           description:
             "Owner UUID. Omit when only one owner exists in the system.",
+        },
+        as_of: {
+          type: "string",
+          description:
+            "YYYY-MM-DD. Balance as of this date (inclusive). Defaults to today. A future date only includes what is already recorded: invoices already raised for that period, future-dated payments, etc.",
+        },
+        month: {
+          type: "string",
+          description:
+            "YYYY-MM. Scope the breakdown to this month: openingBalance becomes the balance carried in, and commission / rent / fees / expenses / settlements are that month's only. as_of defaults to the month's last day (or today for the current month).",
         },
       },
       required: [],
@@ -933,7 +944,7 @@ export const tools: Anthropic.Tool[] = [
   {
     name: "get_move_out_details",
     description:
-      "Preview everything needed for a move-out BEFORE calling move_out_tenant: the tenant/unit, the tenant's outstanding rent invoices (with balances), the property's default cleaning/painting fees, and the early-termination figures — both the owner commission catch-up that move_out_tenant applies automatically and the suggested early-termination FEE you could bill the tenant. ALWAYS call this first, show the user the numbers, and confirm which fees to charge and how to handle outstanding invoices before calling move_out_tenant.",
+      "Preview everything needed for a move-out BEFORE calling move_out_tenant: the tenant/unit, the tenant's outstanding rent invoices (with balances), the property's default cleaning/painting fees, and the early-termination figures — both the commission catch-up the owner owes the company, which move_out_tenant applies automatically, and the suggested early-termination FEE you could bill the tenant. ALWAYS call this first, show the user the numbers, and confirm which fees to charge and how to handle outstanding invoices before calling move_out_tenant.",
     input_schema: {
       type: "object" as const,
       properties: {
@@ -954,7 +965,7 @@ export const tools: Anthropic.Tool[] = [
   {
     name: "move_out_tenant",
     description:
-      "Process a tenant move-out end-to-end: ends the active lease (setting the vacate date, which AUTOMATICALLY applies any early-termination commission the owner is owed — the ledger is derived on read, so you do NOT record any owner entry), frees the unit, archives the tenant, optionally bills move-out fees as a move-out invoice, and resolves the tenant's outstanding rent invoices. ALWAYS call get_move_out_details first and confirm the fees + the outstanding-invoice handling with the user before calling this. Use for 'process Stephen's move-out', 'tenant in unit 12 vacated on 15 June, charge cleaning and cancel the unpaid invoices'.",
+      "Process a tenant move-out end-to-end: ends the active lease (setting the vacate date, which AUTOMATICALLY applies any early-termination commission the owner owes the company — the ledger is derived on read, so you do NOT record any owner entry), frees the unit, archives the tenant, optionally bills move-out fees as a move-out invoice, and resolves the tenant's outstanding rent invoices. ALWAYS call get_move_out_details first and confirm the fees + the outstanding-invoice handling with the user before calling this. Use for 'process Stephen's move-out', 'tenant in unit 12 vacated on 15 June, charge cleaning and cancel the unpaid invoices'.",
     input_schema: {
       type: "object" as const,
       properties: {
@@ -989,7 +1000,7 @@ export const tools: Anthropic.Tool[] = [
           type: "string",
           enum: ["cancel", "write_off", "leave_open"],
           description:
-            "How to resolve the tenant's outstanding rent invoices. 'cancel' voids them (default — they were never collected), 'write_off' marks them uncollectable (the owner is still owed commission on written-off bills), 'leave_open' keeps them due.",
+            "How to resolve the tenant's outstanding rent invoices. 'cancel' voids them (default — they were never collected), 'write_off' marks them uncollectable (on an early move-out the company is still owed its commission on those months, via the early-termination catch-up), 'leave_open' keeps them due.",
         },
         fees: {
           type: "array",
@@ -3077,7 +3088,7 @@ export async function executeTool(
           suggested_tenant_fee: suggestedTenantFee,
         },
         instructions:
-          "Show the user: outstanding invoices + total, the owner commission catch-up (applied automatically on move-out — informational), the suggested early-termination fee and default cleaning/painting fees they MAY bill the tenant. Ask which fees to charge and whether to cancel / write_off / leave_open the outstanding invoices, then call move_out_tenant.",
+          "Show the user: outstanding invoices + total, the commission catch-up the owner owes the company (applied automatically on move-out — informational), the suggested early-termination fee and default cleaning/painting fees they MAY bill the tenant. Ask which fees to charge and whether to cancel / write_off / leave_open the outstanding invoices, then call move_out_tenant.",
       });
     }
 
@@ -3319,7 +3330,7 @@ export async function executeTool(
             : ""
         }${
           preview.applicable && preview.remainingCommission > 0
-            ? ` Owner is owed ${preview.remainingCommission} OMR early-termination commission (applied automatically to the owner balance).`
+            ? ` The owner owes the company ${preview.remainingCommission} OMR early-termination commission (deducted automatically from the owner balance).`
             : ""
         }`,
       });
@@ -3587,9 +3598,33 @@ export async function executeTool(
 
     case "get_owner_balance": {
       const ownerId = input.owner_id as string | undefined;
+      const month = (input.month as string | undefined)?.trim();
+      let asOf = (input.as_of as string | undefined)?.trim();
+      if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        return JSON.stringify({ error: "month must be YYYY-MM." });
+      }
+      if (asOf && !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
+        return JSON.stringify({ error: "as_of must be YYYY-MM-DD." });
+      }
+      // Muscat-local today, so "today" doesn't lag a day behind before 04:00.
+      const todayMuscat = muscatMonthWindow().asOf;
+      let monthStart: string | undefined;
+      if (month) {
+        monthStart = `${month}-01`;
+        if (!asOf) {
+          const [y, m] = month.split("-").map(Number);
+          const monthEnd = `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+          asOf = month === todayMuscat.substring(0, 7) ? todayMuscat : monthEnd;
+        }
+        if (asOf < monthStart) {
+          return JSON.stringify({ error: "as_of is before the start of month." });
+        }
+      }
+      if (!asOf) asOf = todayMuscat;
+      const balanceOpts = monthStart ? { monthStart } : undefined;
       const result = ownerId
-        ? await getOwnerBalance(supabase, ownerId)
-        : await getDefaultOwnerBalance(supabase);
+        ? await getOwnerBalance(supabase, ownerId, asOf, balanceOpts)
+        : await getDefaultOwnerBalance(supabase, asOf, balanceOpts);
 
       if (!result) {
         return JSON.stringify({
@@ -3612,7 +3647,12 @@ export async function executeTool(
         balance: result.balance,
         side: result.side,
         summary: sideText,
+        breakdown_scope: monthStart
+          ? `month ${month}: openingBalance is the balance carried into the month; the other breakdown figures are this month's only`
+          : "cumulative since the owner's opening-balance date",
         breakdown: result.breakdown,
+        commission_basis:
+          "commissionEarned is the company's commission, charged on rent/violation invoices RAISED for the period (paid or unpaid; cancelled and written-off excluded), percentage-commission units only. It is not based on payments received.",
       });
     }
 
@@ -4907,6 +4947,14 @@ YOU CAN:
     - Use record_owner_settlement when the user paid the owner ("I paid the owner 1500 cash" → company_to_owner) or the owner paid the company ("owner gave me 200" → owner_to_company).
     - Use list_recent_owner_activity when the user wants to see recent rent / expenses / settlements feeding the balance. It returns a settlement_id for each settlement — use that id to delete the right one.
     - Use delete_owner_settlement to remove a settlement recorded by mistake (duplicate, wrong amount, wrong direction) — e.g. "you recorded the payment to the owner twice", "delete that duplicate settlement", "remove the 1200 transfer I entered by accident". Pass settlement_id when you have it (from list_recent_owner_activity); otherwise pass direction + amount + settled_at and the tool will find it. If the same settlement was recorded twice, calling it once removes ONE copy and keeps the legitimate one.
+    - COMMISSION — "my commission", "our commission", "how much commission did I earn", "commission this month". The user IS the management company; commission is the COMPANY's income, charged to the owner and deducted from what the company owes the owner. It is never something the owner earns or is owed.
+       • EARNED ON INVOICES RAISED, NOT ON PAYMENTS RECEIVED. Every rent invoice (and building-rules violation invoice) earns commission on its FULL amount as soon as it exists — pending, overdue, partial or paid alike. An unpaid or half-paid invoice still earns full commission. NEVER compute commission from rent collected, payments, or "paid" invoices only.
+       • Cancelled and written-off invoices earn nothing. Move-out invoices (cleaning, painting, early-termination fee) earn nothing.
+       • Counted in the month the rent is FOR (the invoice period), not the day the invoice was created or paid. January invoices raised in late December are January commission.
+       • Only percentage-commission units/properties (a unit's own rate overrides its property's). Properties set to "included in business fee" earn no commission — they are covered by the fixed monthly business manager fee, which is a separate line.
+       • Early move-out on a percentage unit: the company is still owed commission on the remaining contract months that were never billed — that is earlyTerminationCommissionCatchUp, a separate line from commissionEarned. Total commission = commissionEarned + earlyTerminationCommissionCatchUp.
+       • ALWAYS take the figure from get_owner_balance — never calculate it yourself from invoice lists or a rate. For one month pass month="YYYY-MM" (default to the current month when the user says "this month"); with no month the figure is cumulative since the owner's opening-balance date, and you must say so. For "balance on <date>" pass as_of.
+       • When reporting, label it clearly, e.g. "Commission earned (Dec 2026, on invoices raised): X OMR". If the user asks why it differs from rent collected, explain it is charged on invoices raised, not on what tenants have paid.
 13. Look up cheques — "whose cheque is 12345?", "find cheque CHQ-001", "who gave me this cheque?", "cheque 9087 belongs to which tenant?"
     - Use search_cheques_by_number with the cheque number (partial matches work). Reply with the tenant name, bank, amount, status, and (if known) the linked invoice/unit/property.
 14. See HOW an invoice was paid — "how was Feb invoice paid?", "what method did Ahmad use?", "was unit 11 paid in cash or cheque?"
@@ -4928,10 +4976,10 @@ YOU CAN:
 18. Update tenant details — "update Ahmad's phone to ...", "change the email for unit 12's tenant", "fix the spelling of the tenant's name", "set their language to Arabic"
     - Use update_tenant with the tenant_id and only the changed fields (full_name, phone, email, national_id, nationality, emergency_contact, language_preference).
 19. Move a tenant out — "Stephen moved out", "process move-out for unit 12", "tenant in unit 5 is vacating on 15 June"
-    - Step 1: get the lease_id (get_unit_by_number or search_tenants), then call get_move_out_details with that lease_id and the vacate_date. It returns the outstanding rent invoices + total, the owner early-termination commission catch-up (applied automatically — informational), the suggested early-termination FEE, and default cleaning/painting fees.
+    - Step 1: get the lease_id (get_unit_by_number or search_tenants), then call get_move_out_details with that lease_id and the vacate_date. It returns the outstanding rent invoices + total, the early-termination commission catch-up the owner owes the company (applied automatically — informational), the suggested early-termination FEE, and default cleaning/painting fees.
     - Step 2: show the user those numbers and ASK: which move-out fees to bill the tenant (cleaning, painting, early-termination, custom — amounts), and how to handle the outstanding rent invoices (cancel / write_off / leave_open). Don't assume — confirm first.
     - Step 3: call move_out_tenant with lease_id, vacate_date, reason, the chosen fees[] array, outstanding_action, and any deposit_status / final_inspection / keys_returned. It ends the lease, frees the unit, archives the tenant, creates the move-out invoice (if fees given), and resolves the outstanding invoices — all in one call.
-    - The owner's early-termination commission is applied AUTOMATICALLY by setting the vacate date (the ledger is computed on read). NEVER record an owner settlement or expense for it. If the user wants to collect the move-out fees, after move_out_tenant returns you can mark_invoice_paid against the new move-out invoice.
+    - The early-termination commission (owed BY the owner TO the company) is applied AUTOMATICALLY by setting the vacate date (the ledger is computed on read). NEVER record an owner settlement or expense for it. If the user wants to collect the move-out fees, after move_out_tenant returns you can mark_invoice_paid against the new move-out invoice.
 20. Renew a lease — "renew Stephen for another year", "renew unit 12 to Dec 2027 at 350 OMR", "extend the contract a year and raise rent to 300"
     - Use renew_lease with the current lease_id and new_end_date (and new_start_date / new_rent if given). It closes the current term and opens a new active one — it does NOT count as a move-out. For a simple date correction on the existing term use update_lease instead.
 21. Register a tenant / save their ID — "add this tenant", "register him", "here's his ID", "save this passport for Ahmad"

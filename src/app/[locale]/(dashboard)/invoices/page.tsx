@@ -151,13 +151,22 @@ export default async function InvoicesPage({
     summaryQuery = summaryQuery.eq("units.property_id", property);
   }
 
-  // Available months for the filter — only show up to current month
-  const todayStr = new Date().toISOString().substring(0, 7);
-  const monthsQuery = supabase
+  // Available months for the filter — every month that has an invoice,
+  // including future ones: next month's invoices are issued a few days
+  // ahead of their due date and must be reachable as soon as they exist.
+  // Only the earliest and latest due dates are fetched and the months in
+  // between are enumerated: selecting every invoice's due_date hits the
+  // 1000-row response cap and silently drops months.
+  const earliestDueQuery = supabase
     .from("invoices")
     .select("due_date")
-    .lte("due_date", new Date().toISOString().split("T")[0])
-    .order("due_date", { ascending: false });
+    .order("due_date", { ascending: true })
+    .limit(1);
+  const latestDueQuery = supabase
+    .from("invoices")
+    .select("due_date")
+    .order("due_date", { ascending: false })
+    .limit(1);
 
   // One parallel batch instead of five sequential round-trips
   const [
@@ -165,24 +174,36 @@ export default async function InvoicesPage({
     { count: totalCount },
     { data: invoices },
     { data: summaryInvoices },
-    { data: monthsRaw },
+    { data: earliestDue },
+    { data: latestDue },
   ] = await Promise.all([
     propertiesQuery,
     countQuery,
     query.range((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE - 1),
     summaryQuery,
-    monthsQuery,
+    earliestDueQuery,
+    latestDueQuery,
   ]);
 
   const totalPages = Math.ceil((totalCount || 0) / PAGE_SIZE);
 
-  const availableMonths = Array.from(
-    new Set(
-      (monthsRaw || []).map((inv: { due_date: string }) =>
-        inv.due_date.substring(0, 7)
-      )
-    )
-  ).filter((m) => m <= todayStr);
+  // Newest first, "YYYY-MM".
+  const availableMonths: string[] = [];
+  const firstMonth = earliestDue?.[0]?.due_date?.substring(0, 7);
+  const lastMonth = latestDue?.[0]?.due_date?.substring(0, 7);
+  if (firstMonth && lastMonth) {
+    let [y, m] = lastMonth.split("-").map(Number);
+    for (;;) {
+      const key = `${y}-${String(m).padStart(2, "0")}`;
+      if (key < firstMonth) break;
+      availableMonths.push(key);
+      m -= 1;
+      if (m === 0) {
+        m = 12;
+        y -= 1;
+      }
+    }
+  }
 
   // Compute summary stats from ALL filtered invoices (not just current page).
   // Casts: the conditional select strings defeat the client's literal-type
