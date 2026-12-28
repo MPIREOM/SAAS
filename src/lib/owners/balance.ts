@@ -9,7 +9,7 @@ export type OwnerBalanceBreakdown = {
   rentReceivedToCompany: number;   // cash + bank_transfer payments on owner's properties
   rentReceivedDirectByCheque: number; // for transparency only — does NOT enter the balance
   commissionEarned: number;            // 9% on every billed invoice (paid OR unpaid) for properties with commission_type='percentage'. Excludes cancelled and written_off invoices.
-  earlyTerminationCommissionCatchUp: number; // catch-up for leases that vacated before contract end — owner is still owed full-contract commission
+  earlyTerminationCommissionCatchUp: number; // catch-up for leases that vacated before contract end — the company is still owed full-contract commission by the owner
   businessManagerFees: number;         // sum of owner_business_fees rows
   expensesCoveredByCompany: number;    // sum of expenses on owner's properties
   settlementsPaidToOwner: number;      // company_to_owner
@@ -169,14 +169,21 @@ export async function getOwnerBalance(
   // depends on payment method (cash/transfer enter the company account,
   // cheques go direct to owner).
   if (leaseIds.length > 0) {
-    const { data: payments } = await supabase
-      .from("payments")
-      .select("amount, method, lease_id, payment_date")
-      .in("lease_id", leaseIds)
-      .gt("payment_date", openingDate)
-      .lte("payment_date", asOf);
+    const { rows: payments, error: payErr } = await fetchAllRows((from, to) =>
+      supabase
+        .from("payments")
+        .select("id, amount, method, lease_id, payment_date")
+        .in("lease_id", leaseIds)
+        .gt("payment_date", openingDate)
+        .lte("payment_date", asOf)
+        .order("id")
+        .range(from, to),
+    );
+    if (payErr) {
+      console.error("[getOwnerBalance] payment fetch failed", payErr);
+    }
 
-    for (const p of payments || []) {
+    for (const p of payments) {
       const amount = Number(p.amount || 0);
       const method = (p.method as string) || "cash";
       const paymentDate = p.payment_date as string;
@@ -233,18 +240,24 @@ export async function getOwnerBalance(
     // commission. Filtered here rather than with .in("invoice_type", ...):
     // naming 'violation' in the query fails on a database without that enum
     // value yet (migration 051), which would zero the commission.
-    const { data: invoices, error: invErr } = await supabase
-      .from("invoices")
-      .select("amount, lease_id, status, period_start, due_date, invoice_type")
-      .in("lease_id", leaseIds)
-      .neq("invoice_type", "move_out")
-      .in("status", ["pending", "paid", "overdue", "partial"]);
+    // Paged: the owner's billable invoices exceed the 1000-row response cap,
+    // and a truncated read silently drops commission (newest months first).
+    const { rows: invoices, error: invErr } = await fetchAllRows((from, to) =>
+      supabase
+        .from("invoices")
+        .select("id, amount, lease_id, status, period_start, due_date, invoice_type")
+        .in("lease_id", leaseIds)
+        .neq("invoice_type", "move_out")
+        .in("status", ["pending", "paid", "overdue", "partial"])
+        .order("id")
+        .range(from, to),
+    );
     if (invErr) {
       // Surface in the server log so a future enum mismatch isn't silent.
       console.error("[getOwnerBalance] invoice fetch failed", invErr);
     }
 
-    for (const inv of invoices || []) {
+    for (const inv of invoices) {
       const isViolation = inv.invoice_type === "violation";
       if (inv.invoice_type !== "rent" && !isViolation) continue;
       const periodAnchor =
@@ -283,7 +296,7 @@ export async function getOwnerBalance(
 
   // 3b. Early-termination commission catch-up.
   // When a tenant on a percentage-commission unit vacates before their
-  // contract end_date, the owner is still owed commission on the FULL
+  // contract end_date, the company is still owed commission on the FULL
   // contract. Per-invoice commission (above) already captured the months
   // that were billed, so the catch-up is the commission on the contract
   // months that were NEVER invoiced (cancelled on move-out, written off, or
@@ -376,26 +389,40 @@ export async function getOwnerBalance(
   // PostgREST's `or=` filter, which is awkward when one side is `in()`.
   const [propertyScopedRes, ownerScopedRes] = await Promise.all([
     propertyIds.length > 0
-      ? supabase
-          .from("expenses")
-          .select("id, amount, expense_date")
-          .in("property_id", propertyIds)
-          .gt("expense_date", openingDate)
-          .lte("expense_date", asOf)
-      : Promise.resolve({ data: [], error: null }),
-    supabase
-      .from("expenses")
-      .select("id, amount, expense_date")
-      .eq("owner_id", ownerId)
-      .gt("expense_date", openingDate)
-      .lte("expense_date", asOf),
+      ? fetchAllRows((from, to) =>
+          supabase
+            .from("expenses")
+            .select("id, amount, expense_date")
+            .in("property_id", propertyIds)
+            .gt("expense_date", openingDate)
+            .lte("expense_date", asOf)
+            .order("id")
+            .range(from, to),
+        )
+      : Promise.resolve({ rows: [], error: null }),
+    fetchAllRows((from, to) =>
+      supabase
+        .from("expenses")
+        .select("id, amount, expense_date")
+        .eq("owner_id", ownerId)
+        .gt("expense_date", openingDate)
+        .lte("expense_date", asOf)
+        .order("id")
+        .range(from, to),
+    ),
   ]);
+  if (propertyScopedRes.error || ownerScopedRes.error) {
+    console.error(
+      "[getOwnerBalance] expense fetch failed",
+      propertyScopedRes.error || ownerScopedRes.error,
+    );
+  }
   // Dedup by id in case a row matches both predicates (unlikely — a row
   // is normally either property-scoped OR owner-scoped — but defensive).
   const expenseMap = new Map<string, { amount: number; date: string | null }>();
   for (const e of [
-    ...(propertyScopedRes.data || []),
-    ...(ownerScopedRes.data || []),
+    ...propertyScopedRes.rows,
+    ...ownerScopedRes.rows,
   ]) {
     expenseMap.set(e.id as string, {
       amount: Number(e.amount || 0),
@@ -629,6 +656,8 @@ function monthsInRange(start: string, end: string): number {
 // today), tools can call this without first asking the agent to look up an id.
 export async function getDefaultOwnerBalance(
   supabase: SupabaseClient,
+  asOf?: string,
+  opts?: { monthStart?: string },
 ): Promise<OwnerBalanceResult | null> {
   const { data: owners } = await supabase
     .from("owners")
@@ -641,7 +670,30 @@ export async function getDefaultOwnerBalance(
   // null rather than guessing. Keeps the failure mode loud once a second
   // owner is added.
   if (owners.length > 1) return null;
-  return getOwnerBalance(supabase, owners[0].id as string);
+  return getOwnerBalance(supabase, owners[0].id as string, asOf, opts);
+}
+
+// Reads every row of a query, page by page. A single PostgREST response is
+// capped at 1000 rows and truncates without an error, which under-counts any
+// ledger sum built from it. `page` must apply a stable order and the range.
+const PAGE_ROWS = 1000;
+async function fetchAllRows(
+  page: (from: number, to: number) => PromiseLike<{
+    data: unknown[] | null;
+    error: { message: string } | null;
+  }>,
+): Promise<{
+  rows: Record<string, unknown>[];
+  error: { message: string } | null;
+}> {
+  const rows: Record<string, unknown>[] = [];
+  for (let from = 0; ; from += PAGE_ROWS) {
+    const { data, error } = await page(from, from + PAGE_ROWS - 1);
+    if (error) return { rows, error };
+    const batch = (data || []) as Record<string, unknown>[];
+    rows.push(...batch);
+    if (batch.length < PAGE_ROWS) return { rows, error: null };
+  }
 }
 
 function round2(n: number): number {
